@@ -62,6 +62,8 @@ class APTManager:
                     package_name = parts[0].split('/')[0]
                     new_version = parts[1]
                     current_version = parts[5] if len(parts) > 5 else "unknown"
+                    # Remove brackets from current version if present
+                    current_version = current_version.strip('[]')
                     
                     # Check if it's a security update
                     is_security = self._is_security_update(package_name)

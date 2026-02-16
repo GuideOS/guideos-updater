@@ -69,6 +69,9 @@ class MainWindow:
         
         # Progress bar (initially hidden)
         self.progress_bar = Gtk.ProgressBar()
+        self.progress_bar.set_margin_start(10)
+        self.progress_bar.set_margin_end(10)
+        self.progress_bar.set_margin_top(10)
         self.progress_bar.set_visible(False)
         vbox.append(self.progress_bar)
         
