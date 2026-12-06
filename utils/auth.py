@@ -203,8 +203,8 @@ class SudoAuthenticator:
     def run_sudo_command(self, command):
         """Run a command with sudo using stored credentials"""
         if not self._authenticated or not self._password:
-            if not self.authenticate("Administrator privileges required for this operation"):
-                return False, "Authentication failed"
+            if not self.authenticate(_("Administrator privileges required for this operation")):
+                return False, _("Authentication failed")
         
         try:
             # Run the sudo command

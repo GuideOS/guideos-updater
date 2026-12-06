@@ -344,6 +344,12 @@ class MainWindow:
             self._show_no_updates_dialog()
             return
         
+        type_labels = {
+            'security': _("Security"),
+            'regular': _("Standard"),
+            'application': _("Application"),
+        }
+        
         for update in updates:
             self.list_store.append([
                 True,   # selected - all updates selected by default
@@ -351,8 +357,8 @@ class MainWindow:
                 update['current_version'],
                 update['new_version'],
                 update['source'].upper(),
-                update['type'].title(),
-                update.get('size', 'Unknown'),
+                type_labels.get(update['type'], update['type'].title()),
+                update.get('size', _("Unknown")),
                 update  # update object
             ])
         

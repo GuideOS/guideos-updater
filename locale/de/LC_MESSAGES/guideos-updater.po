@@ -173,3 +173,37 @@ msgstr "Es sind keine Updates für Ihr System verfügbar.\n\nIhr System verwende
 
 msgid "Close Application"
 msgstr "Anwendung schließen"
+
+# Package types and placeholders
+msgid "Application"
+msgstr "Anwendung"
+
+msgid "No description available"
+msgstr "Keine Beschreibung verfügbar"
+
+# Installation progress
+msgid "Downloading packages..."
+msgstr "Pakete werden heruntergeladen …"
+
+msgid "Installing packages..."
+msgstr "Pakete werden installiert …"
+
+# Dialogs
+msgid "Install"
+msgstr "Installieren"
+
+msgid "OK"
+msgstr "OK"
+
+# Authentication
+msgid "Administrator privileges required for this operation"
+msgstr "Für diesen Vorgang sind Administratorrechte erforderlich"
+
+msgid "Authentication failed"
+msgstr "Authentifizierung fehlgeschlagen"
+
+msgid "Authentication Failed"
+msgstr "Authentifizierung fehlgeschlagen"
+
+msgid "The password you entered is incorrect. Please try again."
+msgstr "Das eingegebene Passwort ist falsch. Bitte versuchen Sie es erneut."

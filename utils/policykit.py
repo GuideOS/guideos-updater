@@ -4,6 +4,7 @@ PolicyKit integration for GUP Update Manager
 
 import subprocess
 import os
+from collections import deque
 import tempfile
 from pathlib import Path
 from utils.logger import Logger
@@ -108,6 +109,25 @@ class PolicyKitManager:
             self.logger.error(f"Error running pkexec command: {e}")
             return False, str(e)
     
+    def run_streaming(self, command, line_callback=None):
+        """Run command with pkexec without a timeout, passing each output line to line_callback.
+        
+        Returns (returncode, tail_of_output).
+        """
+        process = subprocess.Popen(['pkexec'] + command,
+                                   stdin=subprocess.DEVNULL,
+                                   stdout=subprocess.PIPE,
+                                   stderr=subprocess.STDOUT,
+                                   text=True,
+                                   bufsize=1)
+        tail = deque(maxlen=50)
+        for line in process.stdout:
+            line = line.rstrip('\n')
+            tail.append(line)
+            if line_callback:
+                line_callback(line)
+        return process.wait(), '\n'.join(tail)
+    
     def update_package_cache(self):
         """Update APT package cache using PolicyKit"""
         try:
@@ -130,10 +150,12 @@ class PolicyKitManager:
         try:
             # Simple pkexec without action-id for broader compatibility
             cmd = ['pkexec', 'apt', 'install', '-y'] + packages
+            # Killing apt mid-transaction can leave dpkg in a broken state, so allow long installs
             result = subprocess.run(cmd,
                                   capture_output=True, 
                                   text=True,
-                                  timeout=300)
+                                  stdin=subprocess.DEVNULL,
+                                  timeout=3600)
             
             if result.returncode == 0:
                 return True, result.stdout

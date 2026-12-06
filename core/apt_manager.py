@@ -9,6 +9,7 @@ import re
 import os
 import time
 from utils.logger import Logger
+from utils.i18n import _
 from utils.policykit import PolicyKitManager
 from utils.auth import SudoAuthenticator
 
@@ -49,7 +50,7 @@ class APTManager:
             result = subprocess.run(['apt', 'list', '--upgradable'], 
                                   capture_output=True, text=True)
             
-            updates = []
+            parsed = []
             lines = result.stdout.strip().split('\n')[1:]  # Skip header
             
             for line in lines:
@@ -64,21 +65,27 @@ class APTManager:
                     current_version = parts[5] if len(parts) > 5 else "unknown"
                     # Remove brackets from current version if present
                     current_version = current_version.strip('[]')
-                    
-                    # Check if it's a security update
-                    is_security = self._is_security_update(package_name)
-                    
-                    update = {
-                        'name': package_name,
-                        'current_version': current_version,
-                        'new_version': new_version,
-                        'source': 'apt',
-                        'type': 'security' if is_security else 'regular',
-                        'is_security': is_security,
-                        'description': self._get_package_description(package_name),
-                        'size': self._get_package_size(package_name)
-                    }
-                    updates.append(update)
+                    parsed.append((package_name, current_version, new_version))
+            
+            # Query apt-cache once for all packages instead of once per package
+            names = [name for name, _, _ in parsed]
+            security = self._get_security_packages(names)
+            details = self._get_package_details([(name, new) for name, _, new in parsed])
+            
+            updates = []
+            for package_name, current_version, new_version in parsed:
+                is_security = package_name in security
+                description, size = details.get(package_name, (_("No description available"), _("Unknown")))
+                updates.append({
+                    'name': package_name,
+                    'current_version': current_version,
+                    'new_version': new_version,
+                    'source': 'apt',
+                    'type': 'security' if is_security else 'regular',
+                    'is_security': is_security,
+                    'description': description,
+                    'size': size
+                })
             
             self.logger.info(f"Found {len(updates)} APT updates")
             return updates
@@ -159,45 +166,114 @@ class APTManager:
             self.logger.error(f"Error installing APT update {update['name']}: {e}")
             return False
     
-    def _is_security_update(self, package_name):
-        """Check if a package update is security-related"""
-        try:
-            # Check if package is in security repository
-            result = subprocess.run(['apt-cache', 'policy', package_name], 
-                                  capture_output=True, text=True)
-            
-            return 'security' in result.stdout.lower()
-        except:
-            return False
+    APT_INSTALL_OPTIONS = [
+        '-o', 'Dpkg::Options::=--force-confdef',
+        '-o', 'Dpkg::Options::=--force-confold',
+        '-o', 'DPkg::Lock::Timeout=120',
+        '-o', 'APT::Status-Fd=1',
+    ]
     
-    def _get_package_description(self, package_name):
-        """Get package description"""
-        try:
-            result = subprocess.run(['apt-cache', 'show', package_name], 
-                                  capture_output=True, text=True)
-            
-            for line in result.stdout.split('\n'):
-                if line.startswith('Description:'):
-                    return line.split(':', 1)[1].strip()
-            
-            return "No description available"
-        except:
-            return "No description available"
+    def install_updates(self, updates, progress_callback=None):
+        """Install all given APT updates in a single apt transaction.
+        
+        progress_callback(percent, label) is called with 0-100 while apt is working.
+        Returns (success, failed_package_names).
+        """
+        if not updates:
+            return True, []
+        
+        names = [u['name'] for u in updates]
+        self.logger.info(f"Installing {len(names)} APT packages in one transaction")
+        cmd = ['apt', 'install', '-y'] + self.APT_INSTALL_OPTIONS + names
+        
+        if self.use_policykit and self.policykit_for_install:
+            returncode, output = self.policykit.run_streaming(
+                cmd, lambda line: self._handle_status_line(line, progress_callback))
+            if returncode == 0:
+                return True, []
+            self.logger.warning(f"Batch install failed (exit {returncode}): {output}")
+            # 126/127: authentication dismissed or pkexec failed, retrying per package would only re-prompt
+            if returncode in (126, 127):
+                return False, names
+        else:
+            success, output = self.authenticator.run_sudo_command(cmd)
+            if success:
+                return True, []
+            self.logger.warning(f"Batch install failed: {output}")
+        
+        # One broken package fails the whole transaction, so isolate it by installing one by one
+        self.logger.info("Retrying packages individually...")
+        failed = []
+        for i, update in enumerate(updates, 1):
+            if progress_callback:
+                progress_callback(100.0 * (i - 1) / len(updates), update['name'])
+            if not self.install_update(update):
+                failed.append(update['name'])
+        return not failed, failed
     
-    def _get_package_size(self, package_name):
-        """Get package download size"""
+    @staticmethod
+    def _handle_status_line(line, progress_callback):
+        """Translate apt's machine readable status lines into an overall 0-100 progress"""
+        if not progress_callback:
+            return
+        parts = line.split(':', 3)
+        if len(parts) < 4:
+            return
+        kind, name, percent, message = parts
         try:
-            result = subprocess.run(['apt-cache', 'show', package_name], 
+            percent = float(percent)
+        except ValueError:
+            return
+        if kind == 'dlstatus':
+            # Download is the first 40% of the transaction
+            progress_callback(percent * 0.4, _("Downloading packages..."))
+        elif kind == 'pmstatus':
+            label = _("Installing packages...") if name == 'dpkg-exec' else name
+            progress_callback(40 + percent * 0.6, label)
+    
+    def _get_security_packages(self, package_names):
+        """Return the set of packages whose policy mentions a security repository"""
+        if not package_names:
+            return set()
+        try:
+            result = subprocess.run(['apt-cache', 'policy'] + package_names,
                                   capture_output=True, text=True)
-            
+            security = set()
+            current = None
             for line in result.stdout.split('\n'):
-                if line.startswith('Size:'):
-                    size_bytes = int(line.split(':', 1)[1].strip())
-                    return self._format_size(size_bytes)
-            
-            return "Unknown"
-        except:
-            return "Unknown"
+                if line and not line[0].isspace() and line.endswith(':'):
+                    current = line[:-1]
+                elif current and 'security' in line.lower():
+                    security.add(current)
+            return security
+        except Exception:
+            return set()
+    
+    def _get_package_details(self, packages):
+        """Return {name: (description, size)} for (name, version) pairs using a single apt-cache call"""
+        details = {}
+        if not packages:
+            return details
+        try:
+            result = subprocess.run(['apt-cache', 'show'] + [f"{n}={v}" for n, v in packages],
+                                  capture_output=True, text=True)
+            for record in result.stdout.split('\n\n'):
+                name = description = size = None
+                for line in record.split('\n'):
+                    if line.startswith('Package:'):
+                        name = line.split(':', 1)[1].strip()
+                    elif description is None and re.match(r'Description(-[A-Za-z_]+)?:', line):
+                        description = line.split(':', 1)[1].strip()
+                    elif line.startswith('Size:') and size is None:
+                        try:
+                            size = self._format_size(int(line.split(':', 1)[1].strip()))
+                        except ValueError:
+                            pass
+                if name and name not in details:
+                    details[name] = (description or _("No description available"), size or _("Unknown"))
+        except Exception:
+            pass
+        return details
     
     def _format_size(self, bytes_size):
         """Format size in human readable format"""

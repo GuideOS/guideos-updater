@@ -52,13 +52,21 @@ class UpdateManager:
             try:
                 self.logger.info("Refreshing update information...")
                 
+                # Flatpak (mostly network bound) runs in parallel with APT
+                flatpak_result = []
+                
+                def flatpak_worker():
+                    flatpak_result.extend(self.flatpak_manager.get_updates())
+                
+                flatpak_thread = threading.Thread(target=flatpak_worker, daemon=True)
+                flatpak_thread.start()
+                
                 # Refresh APT updates (this will automatically update the cache)
                 apt_updates = self.apt_manager.get_updates()
-                self.updates.extend(apt_updates)
+                flatpak_thread.join()
                 
-                # Refresh Flatpak updates
-                flatpak_updates = self.flatpak_manager.get_updates()
-                self.updates.extend(flatpak_updates)
+                self.updates.extend(apt_updates)
+                self.updates.extend(flatpak_result)
                 
                 self.logger.info(f"Found {len(self.updates)} available updates")
                 self.emit_signal('updates_found', self.updates)
@@ -101,24 +109,30 @@ class UpdateManager:
                 flatpak_updates = [update for update in selected_updates if update['source'] == 'flatpak']
                 
                 total_updates = len(selected_updates)
-                completed = 0
+                apt_share = 100.0 * len(apt_updates) / total_updates
+                last = [None]
                 
-                # Install APT updates
-                for update in apt_updates:
-                    self.apt_manager.install_update(update)
-                    completed += 1
-                    progress = (completed / total_updates) * 100
-                    self.emit_signal('update_progress', progress, update['name'])
+                def apt_progress(percent, label):
+                    # apt reports many status lines per second, only forward visible changes
+                    key = (int(percent), label)
+                    if key == last[0]:
+                        return
+                    last[0] = key
+                    self.emit_signal('update_progress', percent * apt_share / 100.0, label)
                 
-                # Install Flatpak updates
-                for update in flatpak_updates:
-                    self.flatpak_manager.install_update(update)
-                    completed += 1
-                    progress = (completed / total_updates) * 100
-                    self.emit_signal('update_progress', progress, update['name'])
+                apt_ok, apt_failed = self.apt_manager.install_updates(apt_updates, apt_progress)
+                if flatpak_updates:
+                    self.emit_signal('update_progress', apt_share, 'Flatpak')
                 
-                self.logger.info("All updates installed successfully")
-                self.emit_signal('update_complete', True)
+                flatpak_ok, flatpak_failed = self.flatpak_manager.install_updates(flatpak_updates)
+                self.emit_signal('update_progress', 100.0, 'Flatpak' if flatpak_updates else '')
+                
+                failed = apt_failed + flatpak_failed
+                if failed:
+                    self.logger.error(f"Failed to install: {', '.join(failed)}")
+                else:
+                    self.logger.info("All updates installed successfully")
+                self.emit_signal('update_complete', apt_ok and flatpak_ok)
                 
             except Exception as e:
                 self.logger.error(f"Error installing updates: {e}")

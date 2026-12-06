@@ -1,3 +1,22 @@
+guideos-updater (4.1.3) unstable; urgency=medium
+
+  * Much faster update check: apt-cache is queried once for all packages
+    instead of three times per package
+  * APT and Flatpak updates are now checked in parallel
+  * Faster installation: all APT packages are installed in a single apt
+    transaction (one authentication, triggers run only once) with
+    per-package fallback if the transaction fails
+  * Flatpak updates are installed in a single transaction
+  * Real installation progress (download and install phase) from apt
+  * Removed the 300 second timeout that could abort long installations
+    and leave dpkg in an inconsistent state
+  * Installation result is now reported correctly when packages fail
+  * Fixed untranslated texts: package type, size, description, progress
+    and authentication dialog; added missing German translations
+  * Added GitHub Actions workflow to build the Debian package
+
+ -- Actionschnitzel <actionschnitzel@guideos.de>  Sun, 06 Dec 2026 13:10:00 +0100
+
 guideos-updater (4.1.2) unstable; urgency=medium
 
   * Fixed display of current version: removed trailing bracket character

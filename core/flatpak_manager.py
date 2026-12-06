@@ -6,6 +6,7 @@ Handles Flatpak application operations and updates
 import subprocess
 import json
 from utils.logger import Logger
+from utils.i18n import _
 
 class FlatpakManager:
     """Manager for Flatpak package operations"""
@@ -81,8 +82,8 @@ class FlatpakManager:
             
             # Use app_id for the actual flatpak command, not the display name
             app_identifier = update.get('app_id', update['name'])
-            cmd = ['flatpak', 'update', '-y', app_identifier]
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            cmd = ['flatpak', 'update', '-y', '--noninteractive', app_identifier]
+            result = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
             
             if result.returncode == 0:
                 self.logger.info(f"Successfully updated {update['name']} ({app_identifier})")
@@ -95,6 +96,29 @@ class FlatpakManager:
             app_identifier = update.get('app_id', update['name'])
             self.logger.error(f"Error installing Flatpak update {update['name']} ({app_identifier}): {e}")
             return False
+    
+    def install_updates(self, updates):
+        """Update all given Flatpak apps/runtimes in one transaction.
+        
+        Returns (success, failed_names).
+        """
+        if not updates:
+            return True, []
+        
+        # Several branches of one ref (e.g. Mesa) share an id and are updated together
+        app_ids = list(dict.fromkeys(u.get('app_id', u['name']) for u in updates))
+        self.logger.info(f"Updating {len(app_ids)} Flatpak refs in one transaction")
+        try:
+            result = subprocess.run(['flatpak', 'update', '-y', '--noninteractive'] + app_ids,
+                                    capture_output=True, text=True, stdin=subprocess.DEVNULL)
+            if result.returncode == 0:
+                return True, []
+            self.logger.warning(f"Batch Flatpak update failed: {result.stderr}")
+        except Exception as e:
+            self.logger.error(f"Error during batch Flatpak update: {e}")
+        
+        failed = [u['name'] for u in updates if not self.install_update(u)]
+        return not failed, failed
     
     def _is_flatpak_available(self):
         """Check if Flatpak is available on the system"""
@@ -116,9 +140,9 @@ class FlatpakManager:
                 if len(parts) >= 2 and parts[0] == app_id:
                     return parts[1]
             
-            return "Unknown"
+            return _("Unknown")
         except:
-            return "Unknown"
+            return _("Unknown")
     
     def _get_app_description(self, app_id):
         """Get Flatpak application description"""
@@ -130,9 +154,9 @@ class FlatpakManager:
                 if line.startswith('Description:'):
                     return line.split(':', 1)[1].strip()
             
-            return "No description available"
+            return _("No description available")
         except:
-            return "No description available"
+            return _("No description available")
     
     def _get_app_size(self, app_id, version):
         """Get Flatpak application size"""
@@ -145,6 +169,6 @@ class FlatpakManager:
                     size_info = line.split(':', 1)[1].strip()
                     return size_info
             
-            return "Unknown"
+            return _("Unknown")
         except:
-            return "Unknown"
+            return _("Unknown")
